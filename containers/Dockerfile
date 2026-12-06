@@ -109,10 +109,15 @@ COPY --from=gobuilder --chown=pentester:pentester /out/bin/ /home/pentester/go/b
 
 RUN nuclei -update-templates
 
-RUN pipx install arjun && \
-    pipx install dirsearch && \
-    pipx inject dirsearch 'setuptools<81' && \
-    pipx install wafw00f
+# Python tools: pinned top-level versions, and every transitive dependency is
+# resolved as of PY_EXCLUDE_NEWER, so a rebuild can't pick up a release
+# published after that date. uv puts the entry points in ~/.local/bin, like
+# pipx did; pipx stays installed for agents that add tools at runtime.
+ARG PY_EXCLUDE_NEWER=2026-12-01T00:00:00Z
+ENV UV_TOOL_BIN_DIR=/home/pentester/.local/bin
+RUN uv tool install --exclude-newer "${PY_EXCLUDE_NEWER}" arjun==2.2.7 && \
+    uv tool install --exclude-newer "${PY_EXCLUDE_NEWER}" dirsearch==0.5.0 --with 'setuptools<81' && \
+    uv tool install --exclude-newer "${PY_EXCLUDE_NEWER}" wafw00f==2.4.2
 
 ENV NPM_CONFIG_PREFIX=/home/pentester/.npm-global
 RUN mkdir -p /home/pentester/.npm-global
@@ -148,6 +153,18 @@ RUN set -eu; \
 USER pentester
 RUN /home/pentester/.npm-global/bin/agent-browser doctor --offline --quick
 
+# Every cloned repository is pinned to a commit and the checkout is verified
+# against it, so a force-push or a compromised default branch upstream can't
+# change what lands in the image.
+ARG TS_REV_JAVA=e10607b45ff745f5f876bfa3e94fbcc6b44bdc11
+ARG TS_REV_JAVASCRIPT=58404d8cf191d69f2674a8fd507bd5776f46cb11
+ARG TS_REV_PYTHON=26855eabccb19c6abf499fbc5b8dc7cc9ab8bc64
+ARG TS_REV_GO=2346a3ab1bb3857b48b29d779a1ef9799a248cd7
+ARG TS_REV_BASH=a06c2e4415e9bc0346c6b86d401879ffb44058f7
+ARG TS_REV_JSON=254c42a6476413b776221e03982ac8ae159eeb72
+ARG TS_REV_YAML=a1c4812a73ec5e089de8e441fdea3a921e8d5079
+ARG TS_REV_TYPESCRIPT=75b3874edb2dc714fb1fd77a32013d0f8699989f
+COPY containers/git-pinned-clone.sh /usr/local/bin/git-pinned-clone.sh
 RUN set -eux; \
     TS_PARSER_DIR="/home/pentester/.tree-sitter/parsers"; \
     mkdir -p "${TS_PARSER_DIR}"; \
@@ -158,7 +175,8 @@ RUN set -eux; \
             repo_url="https://github.com/tree-sitter/${repo}.git"; \
         fi; \
         if [ ! -d "${TS_PARSER_DIR}/${repo}" ]; then \
-            git clone --depth 1 "${repo_url}" "${TS_PARSER_DIR}/${repo}"; \
+            eval "rev=\${TS_REV_$(echo "${repo#tree-sitter-}" | tr 'a-z-' 'A-Z_')}"; \
+            sh /usr/local/bin/git-pinned-clone.sh "${repo_url}" "${rev}" "${TS_PARSER_DIR}/${repo}"; \
         fi; \
     done; \
     if [ -d "${TS_PARSER_DIR}/tree-sitter-typescript/typescript" ]; then \
@@ -176,11 +194,11 @@ RUN set -eux; \
     mv "${TMP_CFG}" "${TS_CONFIG}"
 
 WORKDIR /home/pentester/tools
-RUN git clone https://github.com/aravind0x7/JS-Snooper.git && \
+RUN sh /usr/local/bin/git-pinned-clone.sh https://github.com/aravind0x7/JS-Snooper.git 932704cbce1a04ebe89a558f395a6e474e01b15b JS-Snooper && \
     chmod +x JS-Snooper/js_snooper.sh && \
-    git clone https://github.com/xchopath/jsniper.sh.git && \
+    sh /usr/local/bin/git-pinned-clone.sh https://github.com/xchopath/jsniper.sh.git 65d0b508dc88e6de3dfe6ac60e6d89eca22be686 jsniper.sh && \
     chmod +x jsniper.sh/jsniper.sh && \
-    git clone https://github.com/ticarpi/jwt_tool.git && \
+    sh /usr/local/bin/git-pinned-clone.sh https://github.com/ticarpi/jwt_tool.git 3bc7407cf2222d6a821dcc19c776e5a1b1cb9a9b jwt_tool && \
     chmod +x jwt_tool/jwt_tool.py
 
 USER root
@@ -268,7 +286,7 @@ RUN chmod -R a+rX /opt/opengrep-rules/strix
 
 USER pentester
 
-RUN pipx install bandit
+RUN uv tool install --exclude-newer "${PY_EXCLUDE_NEWER}" bandit==1.9.4
 
 RUN npm install -g jshint@2.13.6
 
@@ -310,10 +328,11 @@ RUN mkdir -p /workspace && chown -R pentester:pentester /workspace /app
 
 USER pentester
 RUN python3 -m venv /app/.venv && \
-    /app/.venv/bin/pip install --no-cache-dir caido-sdk-client && \
-    /app/.venv/bin/pip install --no-cache-dir \
-        requests httpx beautifulsoup4 lxml pyjwt cryptography && \
-    /app/.venv/bin/pip install --no-cache-dir -r /home/pentester/tools/jwt_tool/requirements.txt && \
+    uv pip install --no-cache --python /app/.venv/bin/python --exclude-newer "${PY_EXCLUDE_NEWER}" \
+        caido-sdk-client==0.3.2 requests==2.34.2 httpx==0.29.0 beautifulsoup4==4.15.0 \
+        lxml==6.2.1 pyjwt==2.15.1 cryptography==50.0.2 && \
+    uv pip install --no-cache --python /app/.venv/bin/python --exclude-newer "${PY_EXCLUDE_NEWER}" \
+        termcolor==3.3.0 cprint==1.2.2 pycryptodomex==3.24.2 ratelimit==2.2.1 && \
     printf '%s\n' \
         '#!/bin/bash' \
         'exec /app/.venv/bin/python /home/pentester/tools/jwt_tool/jwt_tool.py "$@"' \
