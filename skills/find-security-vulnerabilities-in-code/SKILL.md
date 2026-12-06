@@ -29,7 +29,7 @@ strix -n -t ./services/checkout --max-budget 20
 strix -n -t ./ --scope-mode diff --diff-base origin/main --max-budget 10
 ```
 
-A local path is mounted into the sandbox **writable**, so the agents can modify it. Run against a clean checkout.
+A local path is copied to a snapshot and the snapshot is mounted, so the agents cannot modify your real files. With `STRIX_SOURCE_MOUNT=live` the real path is mounted **writable** instead; then run against a clean checkout.
 
 Two things sharply improve results:
 

@@ -13,8 +13,15 @@ from agents.sandbox.capabilities.tools.shell_tool import ExecCommandTool, WriteS
 from agents.tool import CustomTool, FunctionTool
 
 from strix.agents import factory
-from strix.config import load_settings
+from strix.config import load_settings, loader
 from strix.config.settings import ActionApprovalSettings
+
+
+@pytest.fixture(autouse=True)
+def _raw_tool_results(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Assert on the adapters' own output; the injection guard has its own tests."""
+    monkeypatch.setenv("STRIX_INJECTION_GUARD", "0")
+    monkeypatch.setattr(loader, "_cached", None)
 
 
 @pytest.mark.parametrize("is_root", [False, True])

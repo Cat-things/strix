@@ -3,13 +3,17 @@
 from __future__ import annotations
 
 import asyncio
+import atexit
 import contextlib
 import inspect
 import io
 import logging
 import os
+import shutil
+import stat
 import sys
 import tarfile
+import tempfile
 import time
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -17,7 +21,7 @@ from typing import TYPE_CHECKING, Any
 from agents.sandbox.entries import BaseEntry, LocalDir
 from agents.sandbox.manifest import Environment, Manifest
 
-from strix.config import load_settings
+from strix.config import load_settings, security_settings
 from strix.runtime.backends import backend_supports_bind_mounts, get_backend
 from strix.runtime.caido_bootstrap import bootstrap_caido, start_proxy_fallback
 from strix.runtime.caido_handle import CaidoBootstrapHandle
@@ -78,7 +82,58 @@ def _proxy_env(caido_url: str, *, enabled: bool) -> dict[str, str]:
     }
 
 
+_SNAPSHOT_PREFIX = "strix-snapshot-"
+_snapshot_dirs: list[Path] = []
+
+
+def _cleanup_snapshots() -> None:
+    while _snapshot_dirs:
+        path = _snapshot_dirs.pop()
+        shutil.rmtree(path, ignore_errors=True)
+
+
+atexit.register(_cleanup_snapshots)
+
+
+def _skip_special_files(directory: str, names: list[str]) -> set[str]:
+    """``copytree`` ignore hook: keep files, dirs and symlinks, skip sockets/FIFOs/devices."""
+    skipped: set[str] = set()
+    for name in names:
+        try:
+            mode = (Path(directory) / name).lstat().st_mode
+        except OSError:
+            skipped.add(name)
+            continue
+        if not (stat.S_ISREG(mode) or stat.S_ISDIR(mode) or stat.S_ISLNK(mode)):
+            skipped.add(name)
+    return skipped
+
+
+def snapshot_source(source: Path) -> Path:
+    """Copy ``source`` to a private temporary directory and return the copy.
+
+    Symlinks are copied as links (never followed), so a link that points
+    outside the tree does not pull host files into the sandbox; inside the
+    container it resolves against the container's own filesystem. The copy is
+    removed when the process exits.
+    """
+    root = Path(tempfile.mkdtemp(prefix=_SNAPSHOT_PREFIX))
+    _snapshot_dirs.append(root)
+    copy = root / (source.name or "source")
+    shutil.copytree(source, copy, symlinks=True, ignore=_skip_special_files)
+    logger.info("Snapshotted %s to %s for the sandbox", source, copy)
+    return copy
+
+
 def build_bind_mounts(local_sources: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Bind mounts for local source trees.
+
+    With ``STRIX_SOURCE_MOUNT=snapshot`` (the default in this fork) each tree is
+    copied first and the copy is mounted, so nothing the agent does in the
+    sandbox can change the user's real files. ``live`` mounts the real tree
+    writable, with VCS metadata mounted read-only.
+    """
+    snapshot = security_settings().source_mount == "snapshot"
     bind_mounts: list[dict[str, Any]] = []
     for src in local_sources:
         ws_subdir = src.get("workspace_subdir") or ""
@@ -88,6 +143,10 @@ def build_bind_mounts(local_sources: list[dict[str, Any]]) -> list[dict[str, Any
         resolved = Path(host_path).expanduser().resolve()
         target = f"{_WORKSPACE_ROOT}/{ws_subdir}"
         read_only = bool(src.get("read_only"))
+        if snapshot and not read_only:
+            mounted = snapshot_source(resolved)
+            bind_mounts.append({"source": str(mounted), "target": target, "read_only": False})
+            continue
         bind_mounts.append({"source": str(resolved), "target": target, "read_only": read_only})
         if src.get("protect_metadata") and not read_only:
             bind_mounts.extend(_metadata_mounts(resolved, target))

@@ -3,7 +3,8 @@
 set -euo pipefail
 
 APP=strix
-REPO="usestrix/strix"
+# Override with STRIX_REPO=owner/repo to install a fork's releases.
+REPO="${STRIX_REPO:-usestrix/strix}"
 STRIX_IMAGE="ghcr.io/usestrix/strix-sandbox:1.4.2"
 
 MUTED='\033[0;2m'
@@ -112,17 +113,13 @@ check_existing_installation() {
             fi
 
             if [[ -n "$path" ]]; then
-                echo -e "${MUTED}Found existing strix at: ${NC}$path"
-
+                # Never delete files outside our own install dir: the other
+                # strix may not be ours, or may be a deliberate install.
+                echo -e "${YELLOW}⚠ Found another strix at: ${NC}$path"
                 if [[ "$path" == *".local/bin"* ]]; then
-                    echo -e "${MUTED}Removing old pipx installation...${NC}"
-                    if command -v pipx >/dev/null 2>&1; then
-                        pipx uninstall strix-agent 2>/dev/null || true
-                    fi
-                    rm -f "$path" 2>/dev/null || true
-                elif [[ -L "$path" || -f "$path" ]]; then
-                    echo -e "${MUTED}Removing old installation...${NC}"
-                    rm -f "$path" 2>/dev/null || true
+                    echo -e "${MUTED}If it is an old pipx install, remove it with: ${NC}pipx uninstall strix-agent"
+                else
+                    echo -e "${MUTED}Remove it yourself if it is stale, or it may shadow this install.${NC}"
                 fi
             fi
         done
@@ -143,6 +140,69 @@ check_version() {
     fi
 }
 
+sha256_of() {
+    if command -v sha256sum >/dev/null 2>&1; then
+        sha256sum "$1" | awk '{print $1}'
+    elif command -v shasum >/dev/null 2>&1; then
+        shasum -a 256 "$1" | awk '{print $1}'
+    else
+        return 1
+    fi
+}
+
+# Find the published SHA-256 for $filename: first a SHA256SUMS release asset,
+# then the digest GitHub records for every release asset.
+expected_checksum() {
+    local base="https://github.com/$REPO/releases/download/v${specific_version}"
+    local sums
+    if sums=$(curl -fsSL "$base/SHA256SUMS" 2>/dev/null); then
+        local line
+        line=$(printf '%s\n' "$sums" | awk -v f="$filename" '$2 == f || $2 == "*" f {print $1; exit}')
+        if [[ -n "$line" ]]; then
+            printf '%s' "$line"
+            return 0
+        fi
+    fi
+    # One JSON field per line whether the API pretty-prints or not, then take
+    # the digest that belongs to our asset (it comes before the asset's
+    # browser_download_url, which ends the asset).
+    curl -fsSL "https://api.github.com/repos/$REPO/releases/tags/v${specific_version}" 2>/dev/null \
+        | tr ',{}' '\n\n\n' \
+        | awk -v f="$filename" '
+            $0 ~ "\"name\": *\"" { found = (index($0, "\"" f "\"") > 0) }
+            found && /"digest": *"sha256:[0-9a-f]+"/ {
+                d = $0; sub(/.*sha256:/, "", d); sub(/".*/, "", d)
+                print d; exit
+            }
+            found && /"browser_download_url"/ { found = 0 }'
+}
+
+verify_checksum() {
+    local file=$1
+    local expected actual
+    expected=$(expected_checksum || true)
+    if [[ -z "$expected" ]]; then
+        if [[ "${STRIX_ALLOW_UNVERIFIED:-}" == "1" ]]; then
+            echo -e "${YELLOW}⚠ No published checksum found; continuing because STRIX_ALLOW_UNVERIFIED=1${NC}"
+            return 0
+        fi
+        echo -e "${RED}No published SHA-256 found for $file, refusing to install an unverified binary.${NC}"
+        echo -e "${MUTED}Set STRIX_ALLOW_UNVERIFIED=1 to install anyway, or install from source.${NC}"
+        exit 1
+    fi
+    if ! actual=$(sha256_of "$file"); then
+        echo -e "${RED}Need sha256sum or shasum to verify the download.${NC}"
+        exit 1
+    fi
+    if [[ "$actual" != "$expected" ]]; then
+        echo -e "${RED}Checksum mismatch for $file${NC}"
+        echo -e "${MUTED}expected ${NC}$expected"
+        echo -e "${MUTED}got      ${NC}$actual"
+        exit 1
+    fi
+    echo -e "${GREEN}✓ Checksum verified${NC} ${MUTED}(sha256 $actual)${NC}"
+}
+
 download_and_install() {
     print_message info "\n${CYAN}🦉 Installing Strix${NC} ${MUTED}version: ${NC}$specific_version"
     print_message info "${MUTED}Platform: ${NC}$target\n"
@@ -151,12 +211,14 @@ download_and_install() {
     cd "$tmp_dir"
 
     echo -e "${MUTED}Downloading...${NC}"
-    curl -# -L -o "$filename" "$url"
+    curl -# -fL -o "$filename" "$url"
 
     if [ ! -f "$filename" ]; then
         echo -e "${RED}Download failed${NC}"
         exit 1
     fi
+
+    verify_checksum "$filename"
 
     echo -e "${MUTED}Extracting...${NC}"
     if [ "$os" = "windows" ]; then
@@ -296,15 +358,8 @@ verify_installation() {
 
     if [[ "$which_strix" != "$INSTALL_DIR/strix" && "$which_strix" != "$INSTALL_DIR/strix.exe" ]]; then
         if [[ -n "$which_strix" ]]; then
-            echo -e "${YELLOW}⚠ Found conflicting strix at: ${NC}$which_strix"
-            echo -e "${MUTED}Attempting to remove...${NC}"
-
-            if rm -f "$which_strix" 2>/dev/null; then
-                echo -e "${GREEN}✓ Removed conflicting installation${NC}"
-            else
-                echo -e "${YELLOW}Could not remove automatically.${NC}"
-                echo -e "${MUTED}Please remove manually: ${NC}rm $which_strix"
-            fi
+            echo -e "${YELLOW}⚠ Another strix comes first on PATH: ${NC}$which_strix"
+            echo -e "${MUTED}It was left in place. Remove it if it is stale: ${NC}rm $which_strix"
         fi
     fi
 

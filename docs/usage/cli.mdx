@@ -17,7 +17,7 @@ strix (--target <target> | --target-list <path>) [options]
   When the target is an API spec, Strix copies it into the agent's workspace and authorizes the base URLs it declares (including those resolved from a Postman environment) as in-scope hosts - so the agent reads the contract and tests the full declared surface instead of discovering endpoints by crawling. Pair the spec with the deployed base URL (e.g. `--target ./openapi.yaml --target https://api.example.com`) so the agent has a reachable host to attack.
 
   <Note>
-    A local directory is mounted into the sandbox live and **writable**, so the agent edits your real files (`.git` excepted). Commit or stash first.
+    By default a local directory is copied to a temporary snapshot and the snapshot is mounted, so the agent never edits your real files. Set `STRIX_SOURCE_MOUNT=live` to mount the real directory writable instead (`.git` excepted); then commit or stash first.
   </Note>
 
   <Note>

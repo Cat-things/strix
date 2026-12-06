@@ -12,12 +12,16 @@ RUN apt-get update && \
 
 ENV GOBIN=/out/bin
 ENV CGO_ENABLED=0
+# Pinned (no @latest): a moving tag lets a compromised upstream release land in
+# the next image build unnoticed. Bump deliberately, after a release has been
+# public for a few days. The Go checksum database (sum.golang.org) verifies
+# each module version.
 RUN mkdir -p /out/bin && \
-    go install -v github.com/projectdiscovery/httpx/cmd/httpx@latest && \
-    go install -v github.com/projectdiscovery/cvemap/cmd/vulnx@latest && \
-    go install -v github.com/jaeles-project/gospider@latest && \
-    go install -v github.com/projectdiscovery/interactsh/cmd/interactsh-client@latest && \
-    go install -v golang.org/x/vuln/cmd/govulncheck@latest
+    go install -v github.com/projectdiscovery/httpx/cmd/httpx@v1.12.0 && \
+    go install -v github.com/projectdiscovery/cvemap/cmd/vulnx@v1.0.0 && \
+    go install -v github.com/jaeles-project/gospider@v1.1.6 && \
+    go install -v github.com/projectdiscovery/interactsh/cmd/interactsh-client@v1.4.1 && \
+    go install -v golang.org/x/vuln/cmd/govulncheck@v1.10.0
 
 RUN git clone --depth 1 --branch v1.8.0 https://github.com/projectdiscovery/katana.git /tmp/katana && \
     cd /tmp/katana && \
@@ -93,7 +97,9 @@ USER root
 RUN cp /app/certs/ca.crt /usr/local/share/ca-certificates/ca.crt && \
     update-ca-certificates
 
-RUN curl -LsSf https://astral.sh/uv/install.sh | env UV_INSTALL_DIR=/usr/local/bin sh
+# Copied from astral's versioned image instead of piping a moving install
+# script to sh.
+COPY --from=ghcr.io/astral-sh/uv:0.13.10 /uv /uvx /usr/local/bin/
 
 USER pentester
 WORKDIR /tmp
@@ -111,11 +117,11 @@ RUN pipx install arjun && \
 ENV NPM_CONFIG_PREFIX=/home/pentester/.npm-global
 RUN mkdir -p /home/pentester/.npm-global
 
-RUN npm install -g retire@latest && \
-    npm install -g eslint@latest && \
-    npm install -g js-beautify@latest && \
-    npm install -g @ast-grep/cli@latest && \
-    npm install -g tree-sitter-cli@latest && \
+RUN npm install -g retire@6.1.2 && \
+    npm install -g eslint@10.16.0 && \
+    npm install -g js-beautify@2.0.3 && \
+    npm install -g @ast-grep/cli@0.51.3 && \
+    npm install -g tree-sitter-cli@0.27.2 && \
     npm install -g agent-browser@0.26.0 && \
     npm cache clean --force && \
     # ast-grep ships two identical binaries (`ast-grep` and `sg`); dedupe (~52MB)
@@ -185,7 +191,9 @@ USER root
 # "cannot move binary" and aborts the scan. Pin the initial version for
 # reproducible builds; self-update then pulls fresh detectors at runtime.
 ARG TRUFFLEHOG_VERSION=3.99.2
-RUN curl -sSfL https://raw.githubusercontent.com/trufflesecurity/trufflehog/main/scripts/install.sh | sh -s -- -b /home/pentester/.local/bin "v${TRUFFLEHOG_VERSION}" && \
+# The installer is taken from the release tag, not main, and it checks the
+# release tarball against the published checksums.
+RUN curl -sSfL "https://raw.githubusercontent.com/trufflesecurity/trufflehog/v${TRUFFLEHOG_VERSION}/scripts/install.sh" | sh -s -- -b /home/pentester/.local/bin "v${TRUFFLEHOG_VERSION}" && \
     chown -R pentester:pentester /home/pentester/.local
 COPY --from=gobuilder /out/gitleaks/gitleaks /usr/local/bin/gitleaks
 
@@ -262,7 +270,7 @@ USER pentester
 
 RUN pipx install bandit
 
-RUN npm install -g jshint
+RUN npm install -g jshint@2.13.6
 
 USER root
 
