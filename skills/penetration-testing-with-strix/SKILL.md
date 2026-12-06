@@ -80,7 +80,7 @@ strix -n --target-list ./targets.txt --max-budget 30
 strix -n -t https://staging.example.com --workspace-file ./wordlist.txt --max-budget 20
 ```
 
-A local path passed with `-t` is mounted into the sandbox **writable** — the agents can read and modify it, so point at a clean checkout, not uncommitted work you care about.
+A local path passed with `-t` is copied to a snapshot that is mounted into the sandbox, so the agents read and modify the copy, not your files. With `STRIX_SOURCE_MOUNT=live` the real path is mounted **writable**; then point at a clean checkout, not uncommitted work you care about.
 
 Key flags:
 

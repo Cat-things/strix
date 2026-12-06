@@ -13,6 +13,7 @@ import pytest
 from agents.sandbox.entries import LocalDir
 from agents.sandbox.manifest import Manifest
 
+from strix.config import loader
 from strix.runtime import session_manager
 from strix.runtime.backends import (
     _BACKENDS,
@@ -25,6 +26,16 @@ from strix.runtime.session_manager import (
     build_extra_file_archive,
     build_manifest_entries,
 )
+
+
+@pytest.fixture(autouse=True)
+def _live_source_mounts(monkeypatch: pytest.MonkeyPatch) -> None:
+    """These tests cover the live bind-mount layout (``STRIX_SOURCE_MOUNT=live``).
+
+    The fork's default snapshot mode is covered in ``test_fork_hardening.py``.
+    """
+    monkeypatch.setenv("STRIX_SOURCE_MOUNT", "live")
+    monkeypatch.setattr(loader, "_cached", None)
 
 
 def _source(

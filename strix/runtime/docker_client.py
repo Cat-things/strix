@@ -14,7 +14,8 @@ deltas:
 2. Append NET_ADMIN/NET_RAW to ``cap_add`` (required by ``nmap -sS`` and
    other raw-socket tools).
 3. Add ``host.docker.internal`` → host-gateway to ``extra_hosts`` so the
-   agent can reach host-served apps.
+   agent can reach host-served apps, only when a target needs it (see
+   :mod:`strix.runtime.host_access`).
 
 Pinned to ``openai-agents==0.14.6``. Bumping the SDK requires
 re-merging the parent body. Track upstream for an injection hook.
@@ -47,6 +48,8 @@ from docker.types import Mount as DockerSDKMount  # type: ignore[import-untyped,
 from docker.utils import parse_repository_tag  # type: ignore[import-untyped, unused-ignore]
 from requests.exceptions import RequestException
 
+from strix.runtime.host_access import host_access_enabled
+
 
 logger = logging.getLogger(__name__)
 
@@ -57,6 +60,16 @@ _SANDBOX_NETWORK_ENV = "STRIX_DOCKER_SANDBOX_NETWORK"
 def _sandbox_network() -> str | None:
     value = os.environ.get(_SANDBOX_NETWORK_ENV, "").strip()
     return value or None
+
+
+def _apply_host_gateway(create_kwargs: dict[str, Any]) -> None:
+    """Route ``host.docker.internal`` to this machine only when a target needs it.
+
+    See :mod:`strix.runtime.host_access` (``STRIX_SANDBOX_HOST_ACCESS``).
+    """
+    if host_access_enabled():
+        extra_hosts = create_kwargs.setdefault("extra_hosts", {})
+        extra_hosts["host.docker.internal"] = "host-gateway"
 
 
 def _apply_sandbox_network(create_kwargs: dict[str, Any]) -> None:
@@ -256,9 +269,7 @@ class StrixDockerSandboxClient(DockerSandboxClient):
             if cap not in cap_add:
                 cap_add.append(cap)
 
-        extra_hosts = create_kwargs.setdefault("extra_hosts", {})
-        extra_hosts["host.docker.internal"] = "host-gateway"
-
+        _apply_host_gateway(create_kwargs)
         _apply_sandbox_network(create_kwargs)
         _apply_sandbox_devices(create_kwargs)
         _apply_resource_limits(create_kwargs)

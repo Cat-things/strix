@@ -1478,9 +1478,15 @@ def _is_localhost_host(host: str) -> bool:
     return False
 
 
-def rewrite_localhost_targets(targets_info: list[dict[str, Any]], host_gateway: str) -> None:
+def rewrite_localhost_targets(targets_info: list[dict[str, Any]], host_gateway: str) -> bool:
+    """Point localhost targets at the Docker host gateway.
+
+    Returns True when any target was rewritten, i.e. the sandbox needs a route
+    to this machine.
+    """
     from yarl import URL
 
+    rewritten = False
     for target_info in targets_info:
         target_type = target_info.get("type")
         details = target_info.get("details", {})
@@ -1494,11 +1500,35 @@ def rewrite_localhost_targets(targets_info: list[dict[str, Any]], host_gateway: 
 
             if url.host and _is_localhost_host(url.host):
                 details["target_url"] = str(url.with_host(host_gateway))
+                rewritten = True
 
         elif target_type == "ip_address":
             target_ip = details.get("target_ip", "")
             if target_ip and _is_localhost_host(target_ip):
                 details["target_ip"] = host_gateway
+                rewritten = True
+
+    return rewritten
+
+
+_LOCAL_HOST_IN_TEXT = re.compile(
+    r"(?:^|[/@\s\"'\[])"
+    r"(?:localhost|host\.docker\.internal|127(?:\.\d{1,3}){3}|0\.0\.0\.0|\[?::1\]?)"
+    r"(?=[:/\s\"'\]]|$)",
+    re.IGNORECASE,
+)
+
+
+def targets_reference_local_host(targets_info: list[dict[str, Any]]) -> bool:
+    """True when any target (including declared API-spec servers) names this machine."""
+    for target_info in targets_info:
+        try:
+            blob = json.dumps(target_info.get("details", {}), default=str)
+        except (TypeError, ValueError):
+            continue
+        if _LOCAL_HOST_IN_TEXT.search(blob):
+            return True
+    return False
 
 
 #: API spec targets are copied into one workspace directory rather than mounted

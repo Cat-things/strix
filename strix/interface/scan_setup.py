@@ -30,8 +30,10 @@ from strix.interface.utils import (
     resolve_diff_scope_context,
     rewrite_localhost_targets,
     stage_api_specs,
+    targets_reference_local_host,
     write_fetched_collection,
 )
+from strix.runtime.host_access import request_host_access
 from strix.telemetry import posthog, scarf
 from strix.utils.api_spec import (
     SpecParseError,
@@ -224,7 +226,10 @@ def build_targets_info(args: argparse.Namespace) -> None:
     args.targets_info = dedupe_local_targets(args.targets_info)
 
     assign_workspace_subdirs(args.targets_info)
-    rewrite_localhost_targets(args.targets_info, HOST_GATEWAY_HOSTNAME)
+    # Checked before the rewrite: afterwards localhost reads as the gateway.
+    needs_host = targets_reference_local_host(args.targets_info)
+    if rewrite_localhost_targets(args.targets_info, HOST_GATEWAY_HOSTNAME) or needs_host:
+        request_host_access()
 
 
 def _resolve_api_spec(target: str, details: dict[str, Any]) -> None:

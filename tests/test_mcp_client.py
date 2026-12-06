@@ -24,6 +24,7 @@ from pydantic import ValidationError
 
 from strix.agents import factory
 from strix.agents.prompt import render_system_prompt
+from strix.config import loader
 from strix.interface.tui.live_view import TuiLiveView
 from strix.tools.mcp import (
     MCP_REGISTRY_CONTEXT_KEY,
@@ -197,6 +198,18 @@ def _clear_mcp_env(monkeypatch: pytest.MonkeyPatch) -> None:
     """Hide any MCP settings the developer has exported in their own shell."""
     for name in ("STRIX_MCP_CONFIG", "STRIX_MCP_ONLY", "STRIX_MCP_EXCLUDE"):
         monkeypatch.delenv(name, raising=False)
+
+
+@pytest.fixture(autouse=True)
+def _raw_tool_results(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Compare MCP results byte for byte, without the injection-guard envelope.
+
+    Building an agent wraps module-level tools such as ``call_mcp`` in place,
+    so the guard can apply here depending on test order. It is covered in
+    ``test_injection_guard.py``.
+    """
+    monkeypatch.setenv("STRIX_INJECTION_GUARD", "0")
+    monkeypatch.setattr(loader, "_cached", None)
 
 
 # --- config contract ---------------------------------------------------------

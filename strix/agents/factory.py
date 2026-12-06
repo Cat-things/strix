@@ -32,6 +32,7 @@ from strix.tools.agents_graph.tools import (
 )
 from strix.tools.coverage.tools import list_coverage, record_coverage, update_coverage
 from strix.tools.finish.tool import finish_scan
+from strix.tools.injection_guard import guard_result
 from strix.tools.load_skill.tool import load_skill
 from strix.tools.mcp import (
     call_mcp,
@@ -138,11 +139,13 @@ def _tool_output_limits() -> tuple[int, int]:
     return context.tool_output_max_lines, context.tool_output_max_bytes
 
 
-async def _bound_result(result: Any) -> Any:
-    if not isinstance(result, str):
-        return result
-    max_lines, max_bytes = _tool_output_limits()
-    return await bound_and_store(result, max_lines=max_lines, max_bytes=max_bytes)
+async def _bound_result(result: Any, tool_name: str | None = None) -> Any:
+    """Cap a string result, then fence it as untrusted data when the tool can
+    return target-controlled text (see :mod:`strix.tools.injection_guard`)."""
+    if isinstance(result, str):
+        max_lines, max_bytes = _tool_output_limits()
+        result = await bound_and_store(result, max_lines=max_lines, max_bytes=max_bytes)
+    return guard_result(result, tool_name)
 
 
 def _format_tool_error(exc: Exception) -> str:
@@ -158,7 +161,7 @@ def _with_bounded_result(tool: FunctionTool) -> FunctionTool:
     invoke_tool = tool.on_invoke_tool
 
     async def invoke(ctx: Any, raw_input: str) -> Any:
-        return await _bound_result(await invoke_tool(ctx, raw_input))
+        return await _bound_result(await invoke_tool(ctx, raw_input), tool.name)
 
     tool.on_invoke_tool = invoke
     tool._strix_bounded = True  # type: ignore[attr-defined]
@@ -299,10 +302,10 @@ def _function_tool_with_error_result(tool: FunctionTool) -> FunctionTool:
 
     async def invoke(ctx: Any, raw_input: str) -> Any:
         try:
-            return await _bound_result(await invoke_tool(ctx, raw_input))
+            return await _bound_result(await invoke_tool(ctx, raw_input), tool.name)
         except Exception as exc:  # noqa: BLE001 - tool errors should be model-visible results.
             logger.debug("Tool %s failed; returning error as result", tool.name, exc_info=True)
-            return _format_tool_error(exc)
+            return guard_result(_format_tool_error(exc), tool.name)
 
     tool.on_invoke_tool = invoke
     return tool
@@ -314,10 +317,10 @@ def _custom_tool_as_function_tool(tool: CustomTool) -> FunctionTool:
         if not custom_input:
             return f"`{_custom_tool_input_field(tool)}` must be a non-empty string."
         try:
-            return await _bound_result(await tool.on_invoke_tool(ctx, custom_input))
+            return await _bound_result(await tool.on_invoke_tool(ctx, custom_input), tool.name)
         except Exception as exc:  # noqa: BLE001 - matches SDK CustomTool error-as-result behavior.
             logger.debug("Tool %s failed; returning error as result", tool.name, exc_info=True)
-            return _format_tool_error(exc)
+            return guard_result(_format_tool_error(exc), tool.name)
 
     needs_approval = tool.runtime_needs_approval()
     function_needs_approval: bool | Callable[[Any, dict[str, Any], str], Awaitable[bool]]
@@ -351,7 +354,7 @@ def _bound_custom_tool(tool: CustomTool) -> CustomTool:
     invoke_tool = tool.on_invoke_tool
 
     async def invoke(ctx: Any, raw_input: str) -> Any:
-        return await _bound_result(await invoke_tool(ctx, raw_input))
+        return await _bound_result(await invoke_tool(ctx, raw_input), tool.name)
 
     tool.on_invoke_tool = invoke
     return tool
@@ -543,10 +546,11 @@ def _wrap_exec_command(tool: FunctionTool) -> FunctionTool:
                 "(or omitted to use the turn's cwd). "
                 f"Got: {rel!r}."
             )
-        result = with_registration_reminder(result)
         if isinstance(parsed, dict):
-            return _annotate_running_non_tty(parsed, result)
-        return result
+            result = _annotate_running_non_tty(parsed, result)
+        # Fence the shell output before Strix appends its own reminder, so the
+        # reminder stays outside the untrusted envelope.
+        return with_registration_reminder(guard_result(result, tool.name))
 
     tool.on_invoke_tool = invoke
     return tool
@@ -570,7 +574,8 @@ def _wrap_write_stdin(tool: FunctionTool) -> FunctionTool:
                 if blocked is not None:
                     return blocked
         try:
-            return with_registration_reminder(await invoke_tool(ctx, raw_input))
+            result = await invoke_tool(ctx, raw_input)
+            return with_registration_reminder(guard_result(result, tool.name))
         except ValidationError as exc:
             return _format_validation_error(tool.name, exc)
 

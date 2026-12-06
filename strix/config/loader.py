@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING, Any, Union, get_args, get_origin
 
 from pydantic import AliasChoices, BaseModel
 
-from strix.config.settings import LlmSettings, Settings
+from strix.config.settings import LlmSettings, SecuritySettings, Settings
 from strix.utils.secret_files import write_secret_text
 
 
@@ -51,6 +51,17 @@ def load_settings() -> Settings:
             sum(len(v) for v in init_kwargs.values()),
         )
     return _cached
+
+
+def security_settings() -> SecuritySettings:
+    """The fork's hardening switches.
+
+    Tolerates a stand-in settings object without a ``security`` section (as
+    some callers and tests substitute for :func:`load_settings`) by falling
+    back to the env-resolved defaults.
+    """
+    section = getattr(load_settings(), "security", None)
+    return section if isinstance(section, SecuritySettings) else SecuritySettings()
 
 
 def apply_config_override(path: Path) -> None:

@@ -221,8 +221,35 @@ class RuntimeSettings(BaseSettings):
 class TelemetrySettings(BaseSettings):
     model_config = _BASE_CONFIG
 
-    enabled: bool = Field(default=True, alias="STRIX_TELEMETRY")
+    # Off unless the user opts in. Set STRIX_TELEMETRY=1 to send anonymous
+    # usage beacons (PostHog, Scarf) upstream.
+    enabled: bool = Field(default=False, alias="STRIX_TELEMETRY")
     run_record_timings: bool = Field(default=False, alias="STRIX_RUN_RECORD_TIMINGS")
+
+
+SourceMountMode = Literal["snapshot", "live"]
+HostAccessMode = Literal["auto", "on", "off"]
+
+
+class SecuritySettings(BaseSettings):
+    """Hardening switches for the host/sandbox boundary and agent inputs."""
+
+    model_config = _BASE_CONFIG
+
+    # Fence tool output as untrusted data and flag prompt-injection attempts.
+    injection_guard: bool = Field(default=True, alias="STRIX_INJECTION_GUARD")
+    # "snapshot": local source trees are copied to a temporary directory and
+    # the copy is mounted, so the agent never edits your real files.
+    # "live": mount the real directory writable (upstream behaviour).
+    source_mount: SourceMountMode = Field(default="snapshot", alias="STRIX_SOURCE_MOUNT")
+    # Whether the sandbox gets a ``host.docker.internal`` route to this
+    # machine. "auto" adds it only when a target is localhost.
+    sandbox_host_access: HostAccessMode = Field(default="auto", alias="STRIX_SANDBOX_HOST_ACCESS")
+
+    @field_validator("source_mount", "sandbox_host_access", mode="before")
+    @classmethod
+    def _normalize_mode(cls, value: Any) -> Any:
+        return value.strip().lower() if isinstance(value, str) else value
 
 
 WebSearchProvider = Literal["auto", "perplexity", "exa"]
@@ -281,5 +308,6 @@ class Settings(BaseSettings):
     runtime: RuntimeSettings = Field(default_factory=RuntimeSettings)
     context: ContextSettings = Field(default_factory=ContextSettings)
     telemetry: TelemetrySettings = Field(default_factory=TelemetrySettings)
+    security: SecuritySettings = Field(default_factory=SecuritySettings)
     integrations: IntegrationSettings = Field(default_factory=IntegrationSettings)
     viewer: ViewerSettings = Field(default_factory=ViewerSettings)

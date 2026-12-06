@@ -15,6 +15,7 @@ from strix.config.loader import (
     apply_config_override,
     load_settings,
     persist_current,
+    security_settings,
 )
 from strix.config.settings import (
     ActionApprovalSettings,
@@ -23,6 +24,7 @@ from strix.config.settings import (
     IntegrationSettings,
     LlmSettings,
     RuntimeSettings,
+    SecuritySettings,
     Settings,
     TelemetrySettings,
 )
@@ -35,9 +37,11 @@ __all__ = [
     "IntegrationSettings",
     "LlmSettings",
     "RuntimeSettings",
+    "SecuritySettings",
     "Settings",
     "TelemetrySettings",
     "apply_config_override",
     "load_settings",
     "persist_current",
+    "security_settings",
 ]

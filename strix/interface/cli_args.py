@@ -17,9 +17,11 @@ from strix.interface.utils import (
     check_mountable_dir,
     collect_local_sources,
     resolve_workspace_files,
+    targets_reference_local_host,
     validate_config_file,
 )
 from strix.report.runs import list_run_summaries
+from strix.runtime.host_access import request_host_access
 from strix.skills import SKILLS_DIR_ENV, env_skill_dirs, validate_requested_skills
 
 
@@ -512,6 +514,8 @@ def load_resume_state(args: argparse.Namespace) -> None:
         raise ResumeError(f"--resume {args.resume}: run.json unreadable: {exc}") from exc
 
     args.targets_info = state.get("targets_info") or []
+    if targets_reference_local_host(args.targets_info):
+        request_host_access()
     # A target-less run has no targets_info at all. It is driven by its
     # instruction, over a mounted working directory or over nothing when the
     # mount was declined, so either of those is enough to resume it.

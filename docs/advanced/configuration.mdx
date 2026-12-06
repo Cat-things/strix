@@ -195,8 +195,8 @@ affecting the agents that do the actual testing.
   Postman API key (`PMAK-…`). Enables fetching Postman collections by id as a target (`postman://<collection-uid>`), and Postman environments (`postman://<collection-uid>?env=<environment-uid>`) to resolve collection variables. Not needed when passing a local collection export file.
 </ParamField>
 
-<ParamField path="STRIX_TELEMETRY" default="1" type="string">
-  Telemetry toggle. Set to `0`, `false`, `no`, or `off` to disable telemetry (PostHog, Scarf, OTEL).
+<ParamField path="STRIX_TELEMETRY" default="0" type="string">
+  Anonymous usage telemetry (PostHog, Scarf). Off by default in this fork. Set to `1`, `true`, `yes`, or `on` to opt in.
 </ParamField>
 
 <ParamField path="STRIX_RUN_RECORD_TIMINGS" default="false" type="boolean">
@@ -249,6 +249,20 @@ When remote vars are set, Strix dual-writes telemetry to both local JSONL and th
 
 <ParamField path="STRIX_SANDBOX_CONNECT_TIMEOUT" default="10" type="integer">
   Timeout in seconds for connecting to the sandbox container.
+</ParamField>
+
+## Security Hardening
+
+<ParamField path="STRIX_INJECTION_GUARD" default="1" type="string">
+  Prompt-injection guard. Tool output that can contain target-controlled text (shell output, HTTP responses, files, search and MCP results) is wrapped in an `<untrusted_output>` envelope with a random per-run id, hidden Unicode tag text and bidi overrides are made visible, and text aimed at an AI agent is flagged with a warning. Set to `0` to turn it off.
+</ParamField>
+
+<ParamField path="STRIX_SOURCE_MOUNT" default="snapshot" type="string">
+  How local source directories reach the sandbox. `snapshot` copies the tree to a temporary directory and mounts the copy, so the agent never edits your real files; the copy is deleted when Strix exits. `live` mounts your real directory writable (`.git` read-only), so patches land in your working tree.
+</ParamField>
+
+<ParamField path="STRIX_SANDBOX_HOST_ACCESS" default="auto" type="string">
+  Whether the sandbox gets a `host.docker.internal` route to this machine. `auto` adds it only when a target is `localhost`/`127.0.0.1`; `on` always adds it; `off` never does. This removes the named route only: on Docker's default bridge network the host is still reachable by its gateway IP, so for a hard boundary block the host with firewall rules, for example on a dedicated Docker network set with `STRIX_DOCKER_SANDBOX_NETWORK`.
 </ParamField>
 
 ## Config File
