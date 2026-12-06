@@ -14,7 +14,7 @@ defaults and adds a prompt-injection guard. Everything else is upstream Strix.
 | `install.sh` | no integrity check; deletes any other `strix` on PATH | verifies SHA-256 (release `SHA256SUMS`, else GitHub's asset digest) and refuses unverified binaries; only warns about other installs | `STRIX_ALLOW_UNVERIFIED=1` |
 | Release workflow | no checksums | publishes `SHA256SUMS` | |
 | Sandbox Dockerfile | `@latest` Go/npm installs, `curl \| sh` for uv, trufflehog installer from `main`, tools cloned from git HEAD, unpinned pip/pipx installs | versions pinned, uv copied from its versioned image, trufflehog installer from the release tag, every clone pinned to a verified commit, Python tools pinned with transitive deps frozen at a date (`PY_EXCLUDE_NEWER`) | |
-| Sandbox → your machine | reachable on every port via the bridge gateway | optional host firewall (`scripts/sandbox-firewall.sh`, Linux): sandbox on its own bridge, host ports closed except ones you allow, cloud metadata blocked, LAN optionally blocked | `sandbox-firewall.sh down` |
+| Sandbox → your machine | reachable on every port via the bridge gateway | run it all in a Docker Sandboxes microVM (`sbx/strix/` kit, any OS), or the host firewall (`scripts/sandbox-firewall.sh`, Linux): sandbox on its own bridge, host ports closed except ones you allow, cloud metadata blocked, LAN optionally blocked | `sandbox-firewall.sh down` |
 | Prompt injection | system prompt says tool output can't change scope | tool output fenced and scanned, see below | `STRIX_INJECTION_GUARD=0` |
 
 ## Prompt-injection guard
@@ -46,6 +46,15 @@ actually limits damage is what the agent can reach: your LLM key never enters
 the sandbox, your source is a snapshot, and the host route is off unless
 needed. For a hard boundary run Strix in a VM, use an API key with a spend
 limit, and firewall the sandbox from your host network.
+
+## Docker Sandboxes (microVM), recommended
+
+`sbx/strix/` is a [Docker Sandboxes](https://docs.docker.com/ai/sandboxes/) kit.
+`sbx run --kit ./sbx/strix strix` puts Strix and its Kali container in a
+microVM with its own kernel and Docker Engine, deny-by-default egress through a
+host proxy, no access to your machine's localhost, and LLM keys injected by the
+proxy so they never enter the VM. Free locally, and it works on Windows and
+macOS. See [sbx/strix/README.md](sbx/strix/README.md).
 
 ## Sandbox firewall (Linux)
 
