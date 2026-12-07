@@ -13,7 +13,8 @@ defaults and adds a prompt-injection guard. Everything else is upstream Strix.
 | `host.docker.internal` | always routed to your machine | only when a target is localhost | `STRIX_SANDBOX_HOST_ACCESS=on` (or `off`) |
 | `install.sh` | no integrity check; deletes any other `strix` on PATH | verifies SHA-256 (release `SHA256SUMS`, else GitHub's asset digest) and refuses unverified binaries; only warns about other installs | `STRIX_ALLOW_UNVERIFIED=1` |
 | Release workflow | no checksums | publishes `SHA256SUMS` | |
-| Sandbox Dockerfile | `@latest` Go/npm installs, `curl \| sh` for uv, trufflehog installer from `main` | versions pinned, uv copied from its versioned image, trufflehog installer from the release tag | |
+| Sandbox Dockerfile | `@latest` Go/npm installs, `curl \| sh` for uv, trufflehog installer from `main`, tools cloned from git HEAD, unpinned pip/pipx installs | versions pinned, uv copied from its versioned image, trufflehog installer from the release tag, every clone pinned to a verified commit, Python tools pinned with transitive deps frozen at a date (`PY_EXCLUDE_NEWER`) | |
+| Sandbox → your machine | reachable on every port via the bridge gateway | run it all in a Docker Sandboxes microVM (`sbx/strix/` kit, any OS), or the host firewall (`scripts/sandbox-firewall.sh`, Linux): sandbox on its own bridge, host ports closed except ones you allow, cloud metadata blocked, LAN optionally blocked | `sandbox-firewall.sh down` |
 | Prompt injection | system prompt says tool output can't change scope | tool output fenced and scanned, see below | `STRIX_INJECTION_GUARD=0` |
 
 ## Prompt-injection guard
@@ -46,19 +47,56 @@ the sandbox, your source is a snapshot, and the host route is off unless
 needed. For a hard boundary run Strix in a VM, use an API key with a spend
 limit, and firewall the sandbox from your host network.
 
+## Docker Sandboxes (microVM), recommended
+
+`sbx/strix/` is a [Docker Sandboxes](https://docs.docker.com/ai/sandboxes/) kit.
+`sbx run --kit ./sbx/strix strix` puts Strix and its Kali container in a
+microVM with its own kernel and Docker Engine, deny-by-default egress through a
+host proxy, no access to your machine's localhost, and LLM keys injected by the
+proxy so they never enter the VM. Free locally, and it works on Windows and
+macOS. See [sbx/strix/README.md](sbx/strix/README.md).
+
+## Sandbox firewall (Linux)
+
+Without it, anything in the sandbox can connect to every service on your
+machine through the Docker bridge gateway, whether or not
+`host.docker.internal` exists.
+
+```bash
+sudo scripts/sandbox-firewall.sh up                        # block this machine
+sudo scripts/sandbox-firewall.sh up --allow-port 3000      # ...except the app you're testing
+sudo scripts/sandbox-firewall.sh up --block-lan --allow-cidr 192.168.1.50/32   # also block the LAN, except one host
+sudo scripts/sandbox-firewall.sh status
+sudo scripts/sandbox-firewall.sh down --remove-network
+```
+
+`up` creates a Docker network `strix-sandbox` on bridge `strix0` and adds two
+iptables chains: `STRIX-SANDBOX-IN` (traffic from the sandbox to this machine:
+replies to connections Strix opened and allowed ports pass, everything else is
+rejected) and `STRIX-SANDBOX-FWD` (link-local `169.254.0.0/16`, which includes
+cloud metadata, is always rejected; private ranges are rejected with
+`--block-lan`). Strix joins `strix-sandbox` automatically when it exists, unless
+`STRIX_DOCKER_SANDBOX_NETWORK` names another network. When a target is on
+localhost, allow its port with `--allow-port`. The rules live in your machine's
+network namespace, so root inside the sandbox can't remove them.
+
+The rules live in the kernel: run `up` again after a reboot or a firewall
+reload (or call it from a systemd unit). Docker Desktop on Windows and macOS
+runs containers in a VM, so this doesn't apply there; use Docker Engine inside
+WSL2 or a Linux VM. IPv6 isn't covered: Docker networks don't get IPv6 unless
+you enable it.
+
 ## Not changed
 
 - The sandbox still has `NET_ADMIN`/`NET_RAW` and passwordless sudo for its
   `pentester` user. The tools need them and the entrypoint uses sudo to match
   your UID. The container is the boundary.
-- Without `host.docker.internal` the host is still reachable from Docker's
-  default bridge by its gateway IP. Firewall it if that matters to you.
 - The default `STRIX_IMAGE` is still upstream's prebuilt
   `ghcr.io/usestrix/strix-sandbox`. The Dockerfile pins only apply if you build
   the image yourself (`make` / `scripts/docker.sh`).
-- Some sandbox tools are still cloned from git HEAD or `pip install`ed without
-  pins (JS-Snooper, jsniper, jwt_tool, tree-sitter parsers, the `/app/.venv`
-  packages).
+- The base image is `kalilinux/kali-rolling:latest` and its apt packages are
+  whatever Kali ships that day. Kali's apt repository signs them, but they
+  aren't pinned.
 - `install.sh` still installs upstream's release binaries, which are built from
   upstream source, not this fork. To run this fork, install from source:
 

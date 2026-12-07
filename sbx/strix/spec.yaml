@@ -1,0 +1,131 @@
+schemaVersion: "2"
+kind: sandbox
+name: strix
+version: "1.0.0"
+displayName: Strix (Cat-things fork)
+description: Strix pentesting agents in a Docker Sandboxes microVM with deny-by-default egress and proxy-injected LLM keys.
+sourceURL: https://github.com/Cat-things/strix
+licenses:
+  - Apache-2.0
+
+# Which Strix to install. The values are spliced into shell commands below, so
+# the patterns only admit characters that are safe there.
+args:
+  strixRepo:
+    default: "https://github.com/Cat-things/strix.git"
+    description: Git URL of the Strix repository to install.
+    pattern: '^https://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$'
+  strixRef:
+    default: "main"
+    description: Branch, tag, or full 40-character commit SHA (a SHA is fetched and verified).
+    pattern: '^[A-Za-z0-9][A-Za-z0-9._/-]{0,127}$'
+
+sandbox:
+  # Docker's shell image plus a private Docker Engine inside the microVM.
+  # Strix runs its Kali sandbox container on that engine, so nothing touches
+  # the host's Docker. The image ships git, uv, python3 and Go.
+  image: docker.io/sbx/shell-docker-image:latest
+  # No entrypoint: you get a login shell with `strix` on PATH, cd to your
+  # project (the workspace) and run it with whatever targets you choose.
+  command: ["-l"]
+
+# LLM keys never enter the microVM. Each variable holds a placeholder and the
+# host-side proxy swaps in the real key on requests to the listed domain. Bind
+# the one you use on the host: `sbx secret set openrouter` (or anthropic,
+# openai, google). LiteLLM reads these variables, so leave LLM_API_KEY unset.
+credentials:
+  - service: openrouter
+    apiKey:
+      name: OPENROUTER_API_KEY
+      proxyManaged: true
+      inject:
+        - domain: openrouter.ai
+          header: Authorization
+          format: Bearer %s
+  - service: anthropic
+    apiKey:
+      name: ANTHROPIC_API_KEY
+      proxyManaged: true
+      inject:
+        - domain: api.anthropic.com
+          header: x-api-key
+          format: "%s"
+  - service: openai
+    apiKey:
+      name: OPENAI_API_KEY
+      proxyManaged: true
+      inject:
+        - domain: api.openai.com
+          header: Authorization
+          format: Bearer %s
+  - service: google
+    apiKey:
+      name: GEMINI_API_KEY
+      proxyManaged: true
+      inject:
+        - domain: generativelanguage.googleapis.com
+          header: x-goog-api-key
+          format: "%s"
+
+permissions:
+  network:
+    # Deny-by-default: the microVM reaches only these hosts plus whatever your
+    # own sbx policy allows. Scan targets are NOT listed; allow each one
+    # explicitly (`sbx policy allow network app.example.com`), so a hijacked
+    # agent can't wander off to other hosts or exfiltrate to its own server.
+    allow:
+      # LLM providers (each credential domain above must be listed here too).
+      - openrouter.ai
+      - api.anthropic.com
+      - api.openai.com
+      - generativelanguage.googleapis.com
+      # Installing Strix: the git clone, Python packages, and the Go modules
+      # for the TUI sidecar compiled during the wheel build.
+      - github.com
+      - pypi.org
+      - files.pythonhosted.org
+      - proxy.golang.org
+      - sum.golang.org
+      # Pulling Strix's sandbox image onto the private Docker Engine.
+      - ghcr.io
+      - pkg-containers.githubusercontent.com
+
+environment:
+  variables:
+    # Fork defaults made explicit. The microVM already blocks the host and
+    # unlisted hosts; these keep Strix from even trying.
+    STRIX_TELEMETRY: "0"
+    STRIX_NO_UPDATE_CHECK: "1"
+    STRIX_SANDBOX_HOST_ACCESS: "off"
+
+setup:
+  install:
+    - description: Prepare the install directory
+      user: "0"
+      command: mkdir -p /opt/strix && chown 1000:1000 /opt/strix
+    - description: Fetch Strix
+      user: "1000"
+      command: >-
+        set -eu;
+        repo='${{ kit.args.strixRepo }}';
+        ref='${{ kit.args.strixRef }}';
+        cd /opt/strix;
+        if [ -d .git ]; then exit 0; fi;
+        if printf '%s' "$ref" | grep -Eq '^[0-9a-f]{40}$'; then
+        git init -q . && git remote add origin "$repo" &&
+        git fetch -q --depth 1 origin "$ref" &&
+        git -c advice.detachedHead=false checkout -q FETCH_HEAD &&
+        test "$(git rev-parse HEAD)" = "$ref";
+        else git clone -q --depth 1 --branch "$ref" "$repo" .;
+        fi
+    - description: Install Strix from its lockfile (litellm stays pinned)
+      user: "1000"
+      command: >-
+        set -eu;
+        cd /opt/strix;
+        UV_PYTHON_DOWNLOADS=never uv sync --frozen --no-dev --no-editable --python python3
+    - description: Put strix on PATH
+      user: "0"
+      command: >-
+        printf '#!/bin/sh\nexec /opt/strix/.venv/bin/strix "$@"\n' > /usr/local/bin/strix &&
+        chmod 0755 /usr/local/bin/strix

@@ -26,6 +26,7 @@ from __future__ import annotations
 import contextlib
 import logging
 import os
+import sys
 import uuid
 from typing import Any, cast
 
@@ -57,9 +58,33 @@ logger = logging.getLogger(__name__)
 _SANDBOX_NETWORK_ENV = "STRIX_DOCKER_SANDBOX_NETWORK"
 
 
+# Created by scripts/sandbox-firewall.sh. When it exists (and the user did not
+# pick a network), the sandbox joins it so the host firewall rules apply.
+FIREWALL_NETWORK_NAME = "strix-sandbox"
+FIREWALL_NETWORK_LABEL = "strix.sandbox.firewall"
+
+
 def _sandbox_network() -> str | None:
     value = os.environ.get(_SANDBOX_NETWORK_ENV, "").strip()
     return value or None
+
+
+def _firewall_network(docker_client: Any) -> str | None:
+    """The firewalled sandbox network, if ``sandbox-firewall.sh up`` created one.
+
+    Linux only: Docker Desktop runs containers in a VM, where host firewall
+    rules don't apply and the host can't reach container IPs directly.
+    """
+    if not sys.platform.startswith("linux") or docker_client is None:
+        return None
+    try:
+        network = docker_client.networks.get(FIREWALL_NETWORK_NAME)
+    except (docker_errors.NotFound, docker_errors.APIError, RequestException):
+        return None
+    labels = (getattr(network, "attrs", {}) or {}).get("Labels") or {}
+    if labels.get(FIREWALL_NETWORK_LABEL) != "1":
+        return None
+    return FIREWALL_NETWORK_NAME
 
 
 def _apply_host_gateway(create_kwargs: dict[str, Any]) -> None:
@@ -72,8 +97,8 @@ def _apply_host_gateway(create_kwargs: dict[str, Any]) -> None:
         extra_hosts["host.docker.internal"] = "host-gateway"
 
 
-def _apply_sandbox_network(create_kwargs: dict[str, Any]) -> None:
-    network = _sandbox_network()
+def _apply_sandbox_network(create_kwargs: dict[str, Any], network: str | None = None) -> None:
+    network = network or _sandbox_network()
     if network:
         create_kwargs["network"] = network
         create_kwargs.pop("ports", None)
@@ -270,7 +295,7 @@ class StrixDockerSandboxClient(DockerSandboxClient):
                 cap_add.append(cap)
 
         _apply_host_gateway(create_kwargs)
-        _apply_sandbox_network(create_kwargs)
+        _apply_sandbox_network(create_kwargs, self._resolved_network())
         _apply_sandbox_devices(create_kwargs)
         _apply_resource_limits(create_kwargs)
         _apply_log_limits(create_kwargs)
@@ -305,9 +330,27 @@ class StrixDockerSandboxClient(DockerSandboxClient):
         )
         return container
 
+    def _resolved_network(self) -> str | None:
+        """``STRIX_DOCKER_SANDBOX_NETWORK``, else the firewalled network if present."""
+        cached = getattr(self, "_strix_network", ...)
+        if cached is not ...:
+            return cast("str | None", cached)
+        network = _sandbox_network() or _firewall_network(getattr(self, "docker_client", None))
+        if network == FIREWALL_NETWORK_NAME and not _sandbox_network():
+            logger.info("Sandbox joins the firewalled Docker network %s", network)
+            if host_access_enabled():
+                logger.warning(
+                    "A target is on this machine, but the %s firewall only lets the "
+                    "sandbox reach host ports allowed with "
+                    "`sudo scripts/sandbox-firewall.sh up --allow-port PORT`.",
+                    network,
+                )
+        self._strix_network = network
+        return network
+
     async def create(self, **kwargs: Any) -> SandboxSession:
         session = await super().create(**kwargs)
-        network = _sandbox_network()
+        network = self._resolved_network()
         inner = session._inner
         if network and isinstance(inner, DockerSandboxSession):
             inner.__class__ = StrixDockerSandboxSession

@@ -262,7 +262,7 @@ When remote vars are set, Strix dual-writes telemetry to both local JSONL and th
 </ParamField>
 
 <ParamField path="STRIX_SANDBOX_HOST_ACCESS" default="auto" type="string">
-  Whether the sandbox gets a `host.docker.internal` route to this machine. `auto` adds it only when a target is `localhost`/`127.0.0.1`; `on` always adds it; `off` never does. This removes the named route only: on Docker's default bridge network the host is still reachable by its gateway IP, so for a hard boundary block the host with firewall rules, for example on a dedicated Docker network set with `STRIX_DOCKER_SANDBOX_NETWORK`.
+  Whether the sandbox gets a `host.docker.internal` route to this machine. `auto` adds it only when a target is `localhost`/`127.0.0.1`; `on` always adds it; `off` never does. This removes the named route only: on Docker's default bridge network the host is still reachable by its gateway IP, so for a hard boundary run `sudo scripts/sandbox-firewall.sh up` (Linux), which puts the sandbox on its own firewalled network. See `HARDENING.md`.
 </ParamField>
 
 ## Config File
