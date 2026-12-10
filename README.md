@@ -10,7 +10,7 @@
 
 ### The open-source AI pentesting tool. Autonomous AI hackers that find and fix your app’s vulnerabilities.
 
-> **Cat-things fork.** Hardened defaults: exact litellm pin, telemetry off, source snapshots instead of live mounts, host route only when needed, verified installs, and a prompt-injection guard. See [HARDENING.md](HARDENING.md).
+> **Cat-things fork.** Hardened defaults: exact litellm pin, telemetry off, source snapshots instead of live mounts, host route only when needed, verified installs, and a prompt-injection guard. Install with `scripts/setup.sh` (Linux/macOS) or `scripts/setup.ps1` (Windows). Upstream changes are merged in automatically. See [HARDENING.md](HARDENING.md).
 
 <br/>
 

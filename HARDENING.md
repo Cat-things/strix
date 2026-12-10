@@ -47,6 +47,59 @@ the sandbox, your source is a snapshot, and the host route is off unless
 needed. For a hard boundary run Strix in a VM, use an API key with a spend
 limit, and firewall the sandbox from your host network.
 
+## Setup scripts
+
+`scripts/setup.sh` (Linux and macOS) and `scripts/setup.ps1` (Windows) install
+git, uv, Go and Docker with the system's package manager, install this fork
+from its lockfile (`uv sync --frozen`, so litellm stays pinned) and add a
+`strix` launcher. Where a package manager lacks uv or a new enough Go, they
+download the official release and check its SHA-256. Both take `--ref`/`-Ref`
+(a full commit SHA is verified after checkout) and `--dry-run`/`-DryRun`.
+
+```bash
+bash scripts/setup.sh                 # Debian, Ubuntu, Raspberry Pi OS, Arch, Fedora, RHEL, openSUSE, macOS...
+bash scripts/setup.sh --firewall      # Linux: also turn on the sandbox firewall
+```
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\setup.ps1 -WithSbx   # Windows 10/11, Windows Server
+```
+
+Windows Server can't run Docker Desktop; the script installs Strix and lists
+the ways to give it Linux containers (WSL 2, a remote Docker host, or sbx).
+
+## Upstream sync bot
+
+`.github/workflows/upstream-sync.yml` checks upstream every 3 hours. Once it is
+3 or more commits ahead (or on a manual run with `force`), the bot merges it on
+a branch:
+
+1. A clean merge that passes the checks merges without any model.
+2. Otherwise Claude (`claude-opus-5-5`) resolves the conflicts, keeping both
+   upstream's changes and everything in this file. If the checks still fail it
+   gets one more round with the failures.
+3. Checks: no conflict markers, fork-only files untouched
+   (`scripts/sync/protected-paths.txt`), `scripts/sync/check_invariants.py`,
+   `uv lock --check`, ruff, mypy, bandit, and pytest, where only failures that
+   don't already happen on main count.
+4. A separate job re-runs the static checks with the copies from main, then
+   opens a PR and merges it. A sync that fails stays open as a PR for you.
+
+Upstream changes under `.github/` are never applied; the PR lists them so you
+can port them yourself. Claude gets a read-only GitHub token, can only read and
+edit files (plus read-only git), and runs with `--permission-mode default`, so
+anything outside that list is denied. The job that can push runs no project
+code.
+
+Secrets go in the repository settings, never in the repo:
+
+| Secret | What |
+| --- | --- |
+| `CLAUDE_CODE_OAUTH_TOKEN` | from `claude setup-token`, uses your Claude plan (or set `ANTHROPIC_API_KEY` to a Console API key instead) |
+| `SYNC_TOKEN` | fine-grained PAT for this repository only: Contents, Pull requests and Workflows read/write. GitHub won't let the default token push upstream commits that touch workflow files. |
+
+Run it by hand from Actions > Upstream sync > Run workflow.
+
 ## Docker Sandboxes (microVM), recommended
 
 `sbx/strix/` is a [Docker Sandboxes](https://docs.docker.com/ai/sandboxes/) kit.
@@ -98,7 +151,8 @@ you enable it.
   whatever Kali ships that day. Kali's apt repository signs them, but they
   aren't pinned.
 - `install.sh` still installs upstream's release binaries, which are built from
-  upstream source, not this fork. To run this fork, install from source:
+  upstream source, not this fork. To run this fork, use the setup scripts above,
+  or install from source:
 
 ```bash
 git clone https://github.com/Cat-things/strix && cd strix

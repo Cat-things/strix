@@ -23,7 +23,9 @@ RUN mkdir -p /out/bin && \
     go install -v github.com/projectdiscovery/interactsh/cmd/interactsh-client@v1.4.1 && \
     go install -v golang.org/x/vuln/cmd/govulncheck@v1.10.0
 
+# v1.8.0, checked against the tag's commit so a moved tag fails the build.
 RUN git clone --depth 1 --branch v1.8.0 https://github.com/projectdiscovery/katana.git /tmp/katana && \
+    test "$(git -C /tmp/katana rev-parse HEAD)" = "35267ac5c8ff1db9694a319d0eb466ed97b0969f" && \
     cd /tmp/katana && \
     go get github.com/jackc/pgx/v5@v5.9.0 && \
     go mod tidy && \
