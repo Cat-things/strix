@@ -11,10 +11,13 @@
 # stored in the repo:
 #   CLAUDE_CODE_OAUTH_TOKEN  from `claude setup-token` (uses your Claude plan), or
 #   ANTHROPIC_API_KEY        a Claude Console API key. Set one of the two.
-#   SYNC_TOKEN               fine-grained PAT for this repo only, with Contents,
-#                            Pull requests and Workflows read/write. Needed because
-#                            upstream commits touch .github/workflows, which the
-#                            default GITHUB_TOKEN may not push.
+#   A GitHub App to push and merge, because upstream commits touch
+#   .github/workflows and the default GITHUB_TOKEN may not push those:
+#     variable SYNC_APP_CLIENT_ID   the App's client ID
+#     secret   SYNC_APP_PRIVATE_KEY one of the App's private keys (.pem contents)
+#   The App needs Contents, Pull requests and Workflows read/write, installed on
+#   this repository only. (A fine-grained PAT in SYNC_TOKEN works too where
+#   the organization allows them.)
 #
 # Security model:
 #   - The job that runs Claude and the project's tests only has a read-only
@@ -380,6 +383,17 @@ jobs:
       MERGE_PASSED: ${{ needs.merge.outputs.passed }}
       CLAUDE_ROUNDS: ${{ needs.merge.outputs.claude_rounds }}
     steps:
+      - name: Get a token from the sync GitHub App
+        id: app-token
+        if: vars.SYNC_APP_CLIENT_ID != ''
+        uses: actions/create-github-app-token@305e4aec4e2000ce216527e282f0749f47637923  # v3.4.0
+        with:
+          client-id: ${{ vars.SYNC_APP_CLIENT_ID }}
+          private-key: ${{ secrets.SYNC_APP_PRIVATE_KEY }}
+          permission-contents: write
+          permission-pull-requests: write
+          permission-workflows: write
+
       # Trusted code only: main as it was before the merge.
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
         with:
@@ -420,13 +434,13 @@ jobs:
       - name: Push the branch and open the PR
         id: pr
         env:
-          GH_TOKEN: ${{ secrets.SYNC_TOKEN || github.token }}
+          GH_TOKEN: ${{ steps.app-token.outputs.token || secrets.SYNC_TOKEN || github.token }}
           OK: ${{ steps.verify.outputs.ok }}
         run: |
           set -euo pipefail
           sync="$RUNNER_TEMP/sync"
           git push -q "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "$BRANCH:refs/heads/$BRANCH" \
-            || { echo "::error::Push refused. If upstream touched .github/workflows, add a SYNC_TOKEN secret (fine-grained PAT with Workflows write)."; exit 1; }
+            || { echo "::error::Push refused. If upstream touched .github/workflows, set up the sync GitHub App (SYNC_APP_CLIENT_ID variable and SYNC_APP_PRIVATE_KEY secret, see HARDENING.md)."; exit 1; }
 
           gh label create "$SYNC_LABEL" --repo "$GITHUB_REPOSITORY" --color 5319e7 \
             --description "Automated merge of upstream Strix" 2>/dev/null || true
@@ -470,7 +484,7 @@ jobs:
       - name: Merge into main
         if: steps.verify.outputs.ok == 'true'
         env:
-          GH_TOKEN: ${{ secrets.SYNC_TOKEN || github.token }}
+          GH_TOKEN: ${{ steps.app-token.outputs.token || secrets.SYNC_TOKEN || github.token }}
           URL: ${{ steps.pr.outputs.url }}
         run: |
           set -euo pipefail

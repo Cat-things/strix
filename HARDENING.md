@@ -96,7 +96,28 @@ Secrets go in the repository settings, never in the repo:
 | Secret | What |
 | --- | --- |
 | `CLAUDE_CODE_OAUTH_TOKEN` | from `claude setup-token`, uses your Claude plan (or set `ANTHROPIC_API_KEY` to a Console API key instead) |
-| `SYNC_TOKEN` | fine-grained PAT for this repository only: Contents, Pull requests and Workflows read/write. GitHub won't let the default token push upstream commits that touch workflow files. |
+| `SYNC_APP_PRIVATE_KEY` | private key of the sync GitHub App (below) |
+
+Plus a repository **variable** `SYNC_APP_CLIENT_ID` with the App's client ID.
+
+GitHub won't let the default token push upstream commits that touch workflow
+files, so pushing and merging go through a small GitHub App:
+
+1. Cat-things org settings > Developer settings > GitHub Apps > New GitHub App.
+   Any name (e.g. `strix-upstream-sync`), homepage = this repo, untick
+   Webhook > Active.
+2. Repository permissions: Contents, Pull requests and Workflows set to
+   **Read and write**. Nothing else.
+3. "Only on this account", create it, note the **Client ID**, then
+   "Generate a private key" (downloads a `.pem`).
+4. Install App > Cat-things > **Only select repositories** > `strix`.
+5. In `Cat-things/strix` > Settings > Secrets and variables > Actions: secret
+   `SYNC_APP_PRIVATE_KEY` = the whole `.pem` file, variable
+   `SYNC_APP_CLIENT_ID` = the Client ID. Delete the `.pem` afterwards.
+
+Where an organization allows fine-grained PATs, a `SYNC_TOKEN` secret (Contents,
+Pull requests, Workflows read/write) works instead. The App token wins if both
+are set; it is minted per run and revoked when the job ends.
 
 Run it by hand from Actions > Upstream sync > Run workflow.
 
