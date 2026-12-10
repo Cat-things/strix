@@ -1,0 +1,17 @@
+# Fork-only files the upstream sync may never change. A merged tree whose
+# version of any of these differs from the fork's main fails the sync.
+# Upstream doesn't have these files; a change means something went wrong.
+.github/
+HARDENING.md
+sbx/
+scripts/sync/
+scripts/setup.sh
+scripts/setup.ps1
+scripts/sandbox-firewall.sh
+containers/git-pinned-clone.sh
+tests/test_fork_hardening.py
+tests/test_injection_guard.py
+tests/test_sandbox_firewall.py
+tests/test_sbx_kit.py
+tests/test_sync_invariants.py
+tests/test_setup_scripts.py
