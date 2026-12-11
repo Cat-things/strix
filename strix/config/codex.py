@@ -403,4 +403,8 @@ def subscription_model(model_name: str | None) -> str | None:
 
 
 def auth_mode(model_name: str | None) -> str:
-    return "subscription" if subscription_model(model_name) else "api_key"
+    from strix.config import xai_oauth  # fork: Grok subscription (grok-sub/<model>)
+
+    if subscription_model(model_name) or xai_oauth.subscription_model(model_name):
+        return "subscription"
+    return "api_key"

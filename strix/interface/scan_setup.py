@@ -74,7 +74,7 @@ def _header_candidates(
     prefix: str, model: str | None, api_key: str | None, extra_headers: dict[str, str] | None
 ) -> list[tuple[str, str]]:
     candidates: list[tuple[str, str]] = []
-    if api_key and not codex.subscription_model(model):
+    if api_key and codex.auth_mode(model) != "subscription":
         candidates.append((f"{prefix}LLM_API_KEY", api_key))
     for header, value in (extra_headers or {}).items():
         candidates.append((f"{prefix}LLM_EXTRA_HEADERS header name {header!r}", header))

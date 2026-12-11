@@ -15,3 +15,6 @@ tests/test_sandbox_firewall.py
 tests/test_sbx_kit.py
 tests/test_sync_invariants.py
 tests/test_setup_scripts.py
+strix/config/xai_oauth.py
+tests/test_xai_oauth.py
+tests/test_xai_subscription_wiring.py

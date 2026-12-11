@@ -274,6 +274,15 @@ def _llm_usage(report_state: Any) -> dict[str, Any]:
     return usage if isinstance(usage, dict) else {}
 
 
+def subscription_label(model_name: str | None) -> str:
+    """Display name of the plan a subscription model runs on."""
+    from strix.config import xai_oauth
+
+    if xai_oauth.subscription_model(model_name):
+        return "Grok subscription"
+    return "ChatGPT subscription"
+
+
 def is_subscription_run(report_state: Any) -> bool:
     """Whether this run uses a model subscription (no metered cost).
 
@@ -389,7 +398,7 @@ def build_live_stats_text(report_state: Any) -> Text:
     stats_text.append(sanitize_terminal_text(llm.model or "unknown"), style="white")
     if is_subscription_run(report_state):
         stats_text.append("  ·  ", style="dim white")
-        stats_text.append("ChatGPT subscription", style="#22c55e")
+        stats_text.append(subscription_label(llm.model), style="#22c55e")
     stats_text.append("\n")
     if llm.effort_models:
         stats_text.append("Sub-agent models ", style="dim")
@@ -439,7 +448,7 @@ def build_tui_stats_text(report_state: Any) -> Text:
     subscription = is_subscription_run(report_state)
     if subscription:
         stats_text.append("\n")
-        stats_text.append("ChatGPT subscription", style="#22c55e")
+        stats_text.append(subscription_label(str(model)), style="#22c55e")
 
     usage = _llm_usage(report_state)
     if usage and _int_stat(usage, "total_tokens") > 0:

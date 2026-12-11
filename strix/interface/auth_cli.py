@@ -1,8 +1,9 @@
-"""`strix auth` — ChatGPT subscription sign-in (login / status / logout).
+"""`strix auth`: model subscription sign-in (login / status / logout).
 
-Signing in only stores OAuth tokens (``~/.strix/subscription-auth.json``); model
-selection stays with ``STRIX_LLM``. A ``chatgpt/<model>`` STRIX_LLM runs on the
-subscription.
+Signing in only stores OAuth tokens; model selection stays with ``STRIX_LLM``.
+A ``chatgpt/<model>`` STRIX_LLM runs on the ChatGPT subscription
+(``~/.strix/subscription-auth.json``), and a ``grok-sub/<model>`` STRIX_LLM on
+the Grok subscription (``~/.strix/xai-auth.json``, fork addition).
 """
 
 from __future__ import annotations
@@ -21,7 +22,7 @@ from rich.console import Console
 from rich.panel import Panel
 from rich.text import Text
 
-from strix.config import codex, load_settings
+from strix.config import codex, load_settings, xai_oauth
 
 
 if TYPE_CHECKING:
@@ -37,8 +38,17 @@ _CALLBACK_TIMEOUT_S = 300
 # command and messaging say. ``codex`` is accepted as an alias.
 LOGIN_PROVIDER = "chatgpt"
 _ACCEPTED_PROVIDERS = frozenset({LOGIN_PROVIDER, codex.PROVIDER})
+# Fork: Grok (SuperGrok / X Premium+) subscription via xAI device-code OAuth.
+GROK_PROVIDER = "grok"
+_GROK_PROVIDERS = frozenset({GROK_PROVIDER, xai_oauth.PROVIDER})
 
-_USAGE = "Usage:\n  strix auth login chatgpt [--manual]\n  strix auth status\n  strix auth logout"
+_USAGE = (
+    "Usage:\n"
+    "  strix auth login chatgpt [--manual]\n"
+    "  strix auth login grok\n"
+    "  strix auth status\n"
+    "  strix auth logout [chatgpt|grok]"
+)
 
 
 def run_auth(argv: list[str]) -> int:
@@ -55,7 +65,7 @@ def run_auth(argv: list[str]) -> int:
     handlers: dict[str, Callable[[], int]] = {
         "login": lambda: _login(console, rest),
         "status": lambda: _status(console),
-        "logout": lambda: _logout(console),
+        "logout": lambda: _logout(console, rest),
     }
     handler = handlers.get(subcommand)
     if handler is not None:
@@ -84,10 +94,13 @@ def _login(console: Console, argv: list[str]) -> int:
     except SystemExit as exc:  # argparse already printed the message
         return int(exc.code or 2)
 
+    if args.provider.lower() in _GROK_PROVIDERS:
+        return _login_grok(console)
     if args.provider.lower() not in _ACCEPTED_PROVIDERS:
         console.print(
             f"[red]Unsupported provider:[/] {args.provider}. "
-            f"Only '{LOGIN_PROVIDER}' (ChatGPT subscription) is supported."
+            f"Supported: '{LOGIN_PROVIDER}' (ChatGPT subscription) and "
+            f"'{GROK_PROVIDER}' (Grok subscription)."
         )
         return 2
 
@@ -112,6 +125,57 @@ def _login(console: Console, argv: list[str]) -> int:
 
     codex.save_record(record)
     _print_success(console)
+    return 0
+
+
+def _login_grok(console: Console) -> int:
+    """Device-code sign-in: works headless, approve on any device's browser."""
+    console.print()
+    console.print("[bold]Signing in with Grok[/] [dim](provider: grok)[/]")
+    console.print(
+        "[dim]This uses your SuperGrok / X Premium+ plan for inference instead of a "
+        "metered API key. xAI may refuse API access for some tiers (HTTP 403).[/]"
+    )
+    console.print()
+    try:
+        token_endpoint = xai_oauth.discover_token_endpoint()
+        device = xai_oauth.request_device_code()
+        url = str(device.get("verification_uri_complete") or device["verification_uri"])
+        console.print("Open this URL on any device and approve the sign-in:")
+        console.print(f"[cyan]{url}[/]")
+        console.print(f"Code: [bold]{device['user_code']}[/]")
+        console.print()
+        if xai_oauth.is_xai_origin(url):
+            webbrowser.open(url)
+        console.print("[dim]Waiting for approval...[/]")
+        record = xai_oauth.poll_device_token(token_endpoint, device)
+    except xai_oauth.XaiAuthError as exc:
+        return _fail(console, exc)
+    except KeyboardInterrupt:
+        console.print("\n[yellow]Sign-in cancelled.[/]")
+        return 130
+
+    xai_oauth.save_record(record)
+    text = Text()
+    text.append("Signed in with your Grok subscription", style="bold #22c55e")
+    text.append("\n\n", style="white")
+    text.append("Set ", style="white")
+    text.append("STRIX_LLM", style="bold white")
+    text.append(" to a ", style="white")
+    text.append("grok-sub/", style="bold cyan")
+    text.append(" model (e.g. ", style="white")
+    text.append("grok-sub/grok-4", style="bold cyan")
+    text.append(") to run scans on your Grok plan.", style="white")
+    console.print()
+    console.print(
+        Panel(
+            text,
+            title="[bold white]STRIX",
+            title_align="left",
+            border_style="#22c55e",
+            padding=(1, 2),
+        )
+    )
     return 0
 
 
@@ -244,10 +308,25 @@ def _first(query: dict[str, list[str]], key: str) -> str | None:
 
 def _status(console: Console) -> int:
     record = codex.read_record()
-    if record is None:
-        console.print("[yellow]Not signed in.[/] Run [cyan]strix auth login chatgpt[/] to sign in.")
+    grok_signed_in = xai_oauth.is_authenticated()
+    if record is None and not grok_signed_in:
+        console.print(
+            "[yellow]Not signed in.[/] Run [cyan]strix auth login chatgpt[/] or "
+            "[cyan]strix auth login grok[/] to sign in."
+        )
         return 1
     settings = load_settings()
+    if grok_signed_in:
+        console.print("[green]Signed in[/] with a Grok subscription.")
+        if xai_oauth.subscription_model(settings.llm.model):
+            console.print(f"  Runs use the subscription (STRIX_LLM=[bold]{settings.llm.model}[/]).")
+        else:
+            console.print(
+                "  [yellow]Note:[/] set [cyan]STRIX_LLM[/] to e.g. [cyan]grok-sub/grok-4[/] "
+                "to run on the Grok subscription."
+            )
+    if record is None:
+        return 0
     console.print("[green]Signed in[/] with a ChatGPT subscription.")
     console.print(f"  Account: [bold]{record.get('account_id')}[/]")
     if codex.subscription_model(settings.llm.model):
@@ -260,13 +339,21 @@ def _status(console: Console) -> int:
     return 0
 
 
-def _logout(console: Console) -> int:
-    codex.logout()
+def _logout(console: Console, argv: list[str] | None = None) -> int:
+    provider = (argv[0] if argv else "").lower()
+    if provider and provider not in _ACCEPTED_PROVIDERS | _GROK_PROVIDERS:
+        console.print(f"[red]Unsupported provider:[/] {provider}\n")
+        console.print(_USAGE)
+        return 2
+    if provider in ("", *_ACCEPTED_PROVIDERS):
+        codex.logout()
+    if provider in ("", *_GROK_PROVIDERS):
+        xai_oauth.logout()
     console.print("[green]Signed out.[/] Stored subscription credentials removed.")
     return 0
 
 
-def _fail(console: Console, exc: codex.CodexAuthError) -> int:
+def _fail(console: Console, exc: codex.CodexAuthError | xai_oauth.XaiAuthError) -> int:
     error_text = Text()
     error_text.append("SIGN-IN FAILED", style="bold red")
     error_text.append("\n\n", style="white")

@@ -15,7 +15,7 @@ from rich.console import Console
 from rich.panel import Panel
 from rich.text import Text
 
-from strix.config import codex, load_settings, persist_current
+from strix.config import codex, load_settings, persist_current, xai_oauth
 from strix.core.paths import RUNS_DIR_NAME, run_dir_for
 from strix.interface.cli_args import (
     FAIL_ON_SEVERITIES,
@@ -85,9 +85,34 @@ def _exception_messages(exc: BaseException) -> tuple[str, ...]:
     return tuple(messages)
 
 
+def _grok_subscription_error_hint(exc: BaseException) -> str | None:
+    """Fork: hints for the Grok subscription (grok-sub/<model>)."""
+    joined = " ".join(_exception_messages(exc)).lower()
+    if "error code: 403" in joined or "http 403" in joined or "tier_denied" in joined:
+        return (
+            "xAI refused API access for your Grok plan (HTTP 403); some tiers are not "
+            "entitled even when active. Use an API key instead: set XAI_API_KEY and "
+            "STRIX_LLM=xai/<model>."
+        )
+    if (
+        "error code: 401" in joined
+        or "http 401" in joined
+        or "unauthorized" in joined
+        or "invalid_grant" in joined
+        or "not signed in to grok" in joined
+    ):
+        return (
+            "Your Grok sign-in has expired or was revoked. Sign in again:\n  strix auth login grok"
+        )
+    return None
+
+
 def _subscription_error_hint(exc: BaseException) -> str | None:
-    """Return an actionable hint for a known ChatGPT-subscription error, or None."""
-    if not codex.subscription_model(load_settings().llm.model):
+    """Return an actionable hint for a known subscription error, or None."""
+    model = load_settings().llm.model
+    if xai_oauth.subscription_model(model):
+        return _grok_subscription_error_hint(exc)
+    if not codex.subscription_model(model):
         return None
     joined = " ".join(_exception_messages(exc)).lower()
     if "not supported when using codex with a chatgpt account" in joined:

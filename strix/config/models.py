@@ -14,6 +14,7 @@ from collections.abc import AsyncGenerator
 from typing import TYPE_CHECKING, Any, cast
 
 from agents import (
+    OpenAIChatCompletionsModel,
     set_default_openai_api,
     set_default_openai_key,
     set_tracing_disabled,
@@ -39,7 +40,7 @@ from openai.types.responses.response_usage import ResponseUsage
 from openai.types.shared import Reasoning
 
 from strix.agents.prompt import CACHE_POINT
-from strix.config import codex
+from strix.config import codex, xai_oauth
 from strix.config.loader import load_settings
 from strix.config.tool_call_arguments import repair_input
 from strix.config.tool_call_ids import TurnCallIdRewriter, dedupe_input
@@ -644,7 +645,20 @@ class StrixProvider(MultiProvider):
         idle_timeout = float(llm.stream_idle_timeout) or None
         first_event_timeout = float(llm.stream_first_event_timeout) or None
         total_timeout = float(llm.stream_total_timeout) or None
-        if slug:
+        grok_slug = xai_oauth.subscription_model(model_name)
+        if grok_slug:
+            # Fork: Grok subscription. xAI's API is OpenAI-compatible Chat
+            # Completions, authorized per request by the OAuth client's hook.
+            model = request_log.RequestLoggingModel(
+                OpenAIChatCompletionsModel(grok_slug, xai_oauth.get_subscription_client()),
+                model_name=grok_slug,
+                provider="xai-oauth",
+                base_url=xai_oauth.BASE_URL,
+            )
+            if llm.disable_streaming:
+                model = _NonStreamingModel(model)
+                idle_timeout = first_event_timeout = total_timeout = None
+        elif slug:
             # The ChatGPT subscription backend is always streamed; it has no
             # non-streaming mode to fall back to, so LLM_DISABLE_STREAMING
             # does not apply here.
@@ -739,7 +753,7 @@ def configure_sdk_model_defaults(settings: Settings) -> None:
     request_log.install()
     if settings.telemetry.run_record_timings:
         request_log.register_sink(record_llm_request)
-    if codex.subscription_model(llm.model):
+    if codex.subscription_model(llm.model) or xai_oauth.subscription_model(llm.model):
         return
     _configure_litellm_compatibility()
     _configure_attribution(llm.model)
@@ -793,7 +807,7 @@ def resolve_effort_models(main_model: str, settings: Settings) -> list[str]:
     names = settings.llm.effort_models
     for name in names:
         # Only an unwrapped chatgpt/ model uses the subscription client.
-        if codex.auth_mode(name) != codex.auth_mode(main_model) or not (
+        if _subscription_kind(name) != _subscription_kind(main_model) or not (
             settings.llm.api_base or _credentials_route(name) == _credentials_route(main_model)
         ):
             raise ValueError(
@@ -802,6 +816,15 @@ def resolve_effort_models(main_model: str, settings: Settings) -> list[str]:
                 "so both must be on the same provider."
             )
     return names
+
+
+def _subscription_kind(model_name: str) -> str | None:
+    """Which subscription client serves the model, if any (fork: chatgpt or grok)."""
+    if codex.subscription_model(model_name):
+        return "chatgpt"
+    if xai_oauth.subscription_model(model_name):
+        return "grok"
+    return None
 
 
 def provider_for_model(model_name: str, settings: Settings) -> StrixProvider:
@@ -1050,6 +1073,8 @@ def uses_chat_completions_tool_schema(model_name: str, settings: Settings) -> bo
     """Return whether the resolved SDK route can only receive JSON function tools."""
     if codex.subscription_model(model_name):
         return False
+    if xai_oauth.subscription_model(model_name):
+        return True
     model = model_name.strip().lower()
     if "/" in model and not model.startswith("openai/"):
         return True
@@ -1092,6 +1117,9 @@ def _catalog_entry(model_name: str) -> dict[str, Any] | None:
     import litellm
 
     name = _bare_openai_name(model_name)
+    xai_slug = xai_oauth.subscription_model(name)
+    if xai_slug:  # fork: Grok subscription models are xAI's models
+        name = f"xai/{xai_slug}"
     entry = litellm.model_cost.get(name)
     if entry is None and "/" in name:
         entry = litellm.model_cost.get(name.rsplit("/", 1)[1])
@@ -1125,7 +1153,7 @@ def routes_through_litellm(model_name: str | None) -> bool:
     OpenAI-compatible gateway in front of Claude.
     """
     name = (model_name or "").strip()
-    if not name or codex.subscription_model(name):
+    if not name or codex.subscription_model(name) or xai_oauth.subscription_model(name):
         return False
     prefix, _, rest = name.partition("/")
     return bool(rest) and prefix.lower() not in {"openai", "any-llm"}
